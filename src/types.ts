@@ -8,6 +8,7 @@ export interface Env {
   TOKEN_SECRET: string;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
+  LASTFM_API_KEY: string;
 }
 
 export interface Video {
@@ -26,6 +27,8 @@ export interface VideoDetails {
   viewCount: string;
   likeCount: string;
   commentCount: string;
+  /** YouTube category, '10' being Music. Absent on the fallback path, which does not report it. */
+  categoryId?: string;
 }
 
 export interface VideoComment {

@@ -28,6 +28,7 @@ interface YTVideoItem {
     thumbnails: { medium?: { url: string }; high?: { url: string }; default?: { url: string } };
     publishedAt: string;
     liveBroadcastContent?: string;
+    categoryId?: string;
   };
   statistics?: {
     viewCount?: string;
@@ -207,6 +208,8 @@ export async function getVideoDetails(apiKey: string, videoId: string): Promise<
     viewCount: item.statistics?.viewCount || '0',
     likeCount: item.statistics?.likeCount || '0',
     commentCount: item.statistics?.commentCount || '0',
+    // Already part of the snippet this call asks for, so it costs nothing extra.
+    ...(item.snippet.categoryId ? { categoryId: item.snippet.categoryId } : {}),
   };
 }
 

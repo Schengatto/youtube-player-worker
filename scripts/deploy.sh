@@ -35,4 +35,14 @@ if [ "$status" != "200" ]; then
   echo "Smoke test failed: /channels/recent returned HTTP $status" >&2
   exit 1
 fi
+
+radio=$(curl -s "${WORKER_URL}/radio?artist=Daft%20Punk&track=Da%20Funk&limit=3")
+if ! grep -q '"videos"' <<<"$radio"; then
+  echo "Smoke test failed: /radio returned $radio" >&2
+  exit 1
+fi
+if grep -q '"videos":\[\]' <<<"$radio"; then
+  echo "Smoke test warning: /radio resolved no video (check LASTFM_API_KEY)" >&2
+  exit 1
+fi
 echo "OK: ${WORKER_URL} is live"

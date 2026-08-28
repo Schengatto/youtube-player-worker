@@ -5,6 +5,7 @@ import {
   parseChannelIds, parseDays, selectRecent, mapWithConcurrency,
   RECENT_PER_CHANNEL, RECENT_MAX_VIDEOS, RECENT_CONCURRENCY,
 } from './recent';
+import { parseRadioLimit, radioCacheKey, canonicalSeed, similarTracks, resolveVideos } from './radio';
 import { handleLogin, handleCallback, handleImport } from './youtube-oauth';
 import { withDurations } from './duration';
 import { escapeHtml } from './html';
@@ -54,7 +55,19 @@ function errorResponse(message: string, status: number, cors: Record<string, str
   return json({ error: message }, status, cors);
 }
 
+/** A radio answer is stable for a long time and costs several subrequests to rebuild. */
+const RADIO_CACHE_TTL = 7 * 86400;
+
 function getCacheKey(url: URL): string {
+  // Seeds that differ only by case or padding name the same song, so they share an entry.
+  if (url.pathname === '/radio') {
+    const seed = {
+      artist: url.searchParams.get('artist') || undefined,
+      track: url.searchParams.get('track') || '',
+    };
+    return `/radio?${radioCacheKey(seed, parseRadioLimit(url.searchParams.get('limit')))}`;
+  }
+
   const params = new URLSearchParams(url.searchParams);
   params.delete('_');
   return `${url.pathname}?${params.toString()}`;
@@ -240,6 +253,28 @@ const routes: Record<string, Handler> = {
 
     return withDurationsFor(env, { videos: selectRecent(lists, since, RECENT_MAX_VIDEOS) });
   },
+
+  '/radio': async (url, env) => {
+    const track = (url.searchParams.get('track') || '').trim();
+    if (!track) throw { status: 400, message: 'Missing track parameter' };
+    if (!env.LASTFM_API_KEY) throw { status: 503, message: 'Radio unavailable' };
+
+    const artist = (url.searchParams.get('artist') || '').trim() || undefined;
+    const limit = parseRadioLimit(url.searchParams.get('limit'));
+
+    const seed = await canonicalSeed(env.LASTFM_API_KEY, { artist, track });
+    if (!seed) return { seed: { artist, track }, videos: [] };
+
+    const similar = await similarTracks(env.LASTFM_API_KEY, seed, limit);
+
+    // Resolving through the fallback source keeps the radio off the YouTube quota entirely.
+    const videos = await resolveVideos(similar, async candidate => {
+      const result = await fallback.searchVideos(env.FALLBACK_API_URL, `${candidate.artist} - ${candidate.track}`, 1);
+      return result.videos[0] ?? null;
+    });
+
+    return { seed, videos };
+  },
 };
 
 function matchRoute(pathname: string): { handler: string; params: Record<string, string> } | null {
@@ -336,7 +371,7 @@ export default {
       }
     }
 
-    const cacheTtl = parseInt(env.CACHE_TTL || '600');
+    const cacheTtl = url.pathname === '/radio' ? RADIO_CACHE_TTL : parseInt(env.CACHE_TTL || '600');
     const cacheKey = new Request(`https://cache${getCacheKey(url)}`, request);
     const cache = caches.default;
     let cached = await cache.match(cacheKey);
