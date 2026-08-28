@@ -6,6 +6,7 @@ import {
   RECENT_PER_CHANNEL, RECENT_MAX_VIDEOS, RECENT_CONCURRENCY,
 } from './recent';
 import { handleLogin, handleCallback, handleImport } from './youtube-oauth';
+import { withDurations } from './duration';
 import { escapeHtml } from './html';
 
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
@@ -180,6 +181,19 @@ async function withFallback(
   }
 }
 
+/**
+ * Fills in the durations a result is missing. Runs over the finished list, never per channel, so
+ * the fan-out endpoints spend one subrequest per 50 videos instead of one per channel. Results
+ * served from the fallback already carry a duration and cost nothing here.
+ */
+async function withDurationsFor(env: Env, result: unknown): Promise<unknown> {
+  const videos = (result as SearchResult | null)?.videos;
+  if (!Array.isArray(videos)) return result;
+
+  await withDurations(videos, ids => youtube.fetchDurations(env.YOUTUBE_API_KEY, ids));
+  return result;
+}
+
 const routes: Record<string, Handler> = {
   '/search': async (url, env) => {
     const query = url.searchParams.get('q');
@@ -188,10 +202,10 @@ const routes: Record<string, Handler> = {
     const rawPage = url.searchParams.get('page') || undefined;
     const pageToken = rawPage ? (await decryptToken(rawPage, env.TOKEN_SECRET)) ?? rawPage : undefined;
 
-    return withFallback(env,
+    return withDurationsFor(env, await withFallback(env,
       () => youtube.searchVideos(env.YOUTUBE_API_KEY, query, maxResults, pageToken),
       () => fallback.searchVideos(env.FALLBACK_API_URL, query, maxResults, pageToken),
-    );
+    ));
   },
 
   '/trending': async (url, env) => {
@@ -224,7 +238,7 @@ const routes: Record<string, Handler> = {
       }
     });
 
-    return { videos: selectRecent(lists, since, RECENT_MAX_VIDEOS) };
+    return withDurationsFor(env, { videos: selectRecent(lists, since, RECENT_MAX_VIDEOS) });
   },
 };
 
@@ -250,10 +264,10 @@ const dynamicHandlers: Record<string, (url: URL, env: Env, params: Record<string
     const rawPage = url.searchParams.get('page') || undefined;
     const pageToken = rawPage ? (await decryptToken(rawPage, env.TOKEN_SECRET)) ?? rawPage : undefined;
 
-    return withFallback(env,
+    return withDurationsFor(env, await withFallback(env,
       () => youtube.searchByChannel(env.YOUTUBE_API_KEY, params.id!, maxResults, pageToken),
       () => fallback.searchByChannel(env.FALLBACK_API_URL, params.id!, maxResults, pageToken),
-    );
+    ));
   },
 
   videoDetails: async (_url, env, params) => {

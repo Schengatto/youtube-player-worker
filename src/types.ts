@@ -17,6 +17,8 @@ export interface Video {
   channel: string;
   channelId?: string;
   publishedAt?: string;
+  /** ISO 8601, as the app parses it. Absent for live streams and when the lookup failed. */
+  duration?: string;
 }
 
 export interface VideoDetails {

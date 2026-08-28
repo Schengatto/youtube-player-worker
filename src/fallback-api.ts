@@ -1,4 +1,5 @@
 import type { Video, VideoDetails, VideoComment, SearchResult, CommentsResult } from './types';
+import { secondsToIso } from './duration';
 
 interface FallbackVideo {
   type?: string;
@@ -9,6 +10,8 @@ interface FallbackVideo {
   uploaderUrl: string;
   uploaded?: number;
   isShort?: boolean;
+  /** Whole seconds, and -1 on live streams. */
+  duration?: number;
 }
 
 interface FallbackSearchResponse {
@@ -64,6 +67,7 @@ function mapVideo(item: FallbackVideo): Video {
     channel: item.uploaderName,
     channelId: extractChannelId(item.uploaderUrl || ''),
     publishedAt: item.uploaded ? new Date(item.uploaded).toISOString() : '',
+    duration: secondsToIso(item.duration),
   };
 }
 

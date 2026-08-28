@@ -1,5 +1,6 @@
 import type { Video, VideoDetails, VideoComment, SearchResult, CommentsResult } from './types';
 import { decodeHtmlEntities, selectThumbnail } from './html';
+import { chunkIds } from './duration';
 
 const YOUTUBE_API_BASE = 'https://www.googleapis.com/youtube/v3';
 const PRIVATE_VIDEO_TITLE = 'Private video';
@@ -32,6 +33,9 @@ interface YTVideoItem {
     viewCount?: string;
     likeCount?: string;
     commentCount?: string;
+  };
+  contentDetails?: {
+    duration?: string;
   };
 }
 
@@ -92,6 +96,7 @@ function mapVideoItem(item: YTVideoItem): Video {
     channel: item.snippet.channelTitle,
     channelId: item.snippet.channelId,
     publishedAt: item.snippet.publishedAt,
+    duration: item.contentDetails?.duration,
   };
 }
 
@@ -121,6 +126,27 @@ export async function searchVideos(apiKey: string, query: string, maxResults: nu
   return { videos, nextPageToken: data.nextPageToken };
 }
 
+/**
+ * search.list and playlistItems do not carry contentDetails, so the videos they return need this
+ * second call. It batches up to 50 ids, which keeps a whole feed within one or two subrequests.
+ */
+export async function fetchDurations(apiKey: string, videoIds: string[]): Promise<Map<string, string>> {
+  const durations = new Map<string, string>();
+
+  for (const chunk of chunkIds(videoIds)) {
+    const params = new URLSearchParams({ part: 'contentDetails', id: chunk.join(',') });
+    const res = await ytFetch(`/videos?${params}`, apiKey);
+    if (!res.ok) throw new Error(`YouTube API ${res.status}`);
+    const data = await res.json() as { items?: { id: string; contentDetails?: { duration?: string } }[] };
+
+    for (const item of data.items || []) {
+      if (item.contentDetails?.duration) durations.set(item.id, item.contentDetails.duration);
+    }
+  }
+
+  return durations;
+}
+
 function deriveUploadsPlaylistId(channelId: string): string {
   return channelId.startsWith('UC') ? 'UU' + channelId.slice(2) : channelId;
 }
@@ -148,7 +174,8 @@ export async function searchByChannel(apiKey: string, channelId: string, maxResu
 
 export async function getTrending(apiKey: string, regionCode: string, maxResults: number): Promise<SearchResult> {
   const params = new URLSearchParams({
-    part: 'snippet',
+    // contentDetails rides along on the call this endpoint already makes, so it costs no subrequest.
+    part: 'snippet,contentDetails',
     chart: 'mostPopular',
     regionCode,
     maxResults: String(maxResults),
