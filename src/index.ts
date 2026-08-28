@@ -1,6 +1,10 @@
-import type { Env } from './types';
+import type { Env, SearchResult } from './types';
 import * as youtube from './youtube-api';
 import * as fallback from './fallback-api';
+import {
+  parseChannelIds, parseDays, selectRecent, mapWithConcurrency,
+  RECENT_PER_CHANNEL, RECENT_MAX_VIDEOS, RECENT_CONCURRENCY,
+} from './recent';
 import { handleLogin, handleCallback, handleImport } from './youtube-oauth';
 import { escapeHtml } from './html';
 
@@ -198,6 +202,29 @@ const routes: Record<string, Handler> = {
       () => youtube.getTrending(env.YOUTUBE_API_KEY, region, maxResults),
       () => fallback.getTrending(env.FALLBACK_API_URL, region, maxResults),
     );
+  },
+
+  '/channels/recent': async (url, env) => {
+    const ids = parseChannelIds(url.searchParams.get('ids') || '');
+    if (ids.length === 0) throw { status: 400, message: 'Missing or invalid ids parameter' };
+
+    const since = Date.now() - parseDays(url.searchParams.get('days')) * 86400 * 1000;
+
+    // One slow or broken channel must not sink the whole feed.
+    const lists = await mapWithConcurrency(ids, RECENT_CONCURRENCY, async id => {
+      try {
+        const result = await withFallback(env,
+          () => youtube.searchByChannel(env.YOUTUBE_API_KEY, id, RECENT_PER_CHANNEL),
+          () => fallback.searchByChannel(env.FALLBACK_API_URL, id, RECENT_PER_CHANNEL),
+        ) as SearchResult;
+        return result.videos;
+      } catch (err) {
+        console.log(`Recent feed: channel ${id} failed (${err instanceof Error ? err.message : String(err)})`);
+        return [];
+      }
+    });
+
+    return { videos: selectRecent(lists, since, RECENT_MAX_VIDEOS) };
   },
 };
 
