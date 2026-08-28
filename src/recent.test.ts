@@ -41,6 +41,13 @@ describe('parseChannelIds', () => {
   it('returns an empty list for an empty string', () => {
     expect(parseChannelIds('')).toEqual([]);
   });
+
+  // A worker invocation gets 50 subrequests and a channel costs two of them when it falls
+  // back, so accepting more channels than that makes the whole feed fail with a 500.
+  // 25 channels was measured to fail against the deployed worker, hence the margin.
+  it('caps the channels within the subrequest budget of one invocation', () => {
+    expect(RECENT_MAX_CHANNELS * 2).toBeLessThanOrEqual(40);
+  });
 });
 
 describe('parseDays', () => {

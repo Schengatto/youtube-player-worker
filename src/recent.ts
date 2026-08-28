@@ -1,6 +1,12 @@
 import type { Video } from './types';
 
-export const RECENT_MAX_CHANNELS = 100;
+/**
+ * A worker invocation may issue 50 subrequests, and this feed spends one per channel, or
+ * two when the channel falls back. Measured against the deployed worker, 24 channels on
+ * the fallback path still pass and 25 already fail, so this keeps a margin under the cap.
+ * The app splits longer lists of favorites over several requests.
+ */
+export const RECENT_MAX_CHANNELS = 20;
 export const RECENT_PER_CHANNEL = 10;
 export const RECENT_MAX_VIDEOS = 60;
 export const RECENT_DEFAULT_DAYS = 7;
