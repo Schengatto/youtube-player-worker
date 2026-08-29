@@ -1,6 +1,6 @@
 import type { TranscriptSegment } from './types';
 
-const API_BASE = 'https://api.asr.provider/transcript';
+const API_BASE = 'https://api.supadata.ai/v1/youtube/transcript';
 const EXHAUSTED = new Set([402, 429]);
 
 export type TranscriptOutcome =
@@ -60,8 +60,7 @@ export function mapSegments(content: unknown): TranscriptSegment[] {
 
 async function readBody(response: Response): Promise<Record<string, unknown>> {
   try {
-    const body = await response.json();
-    return typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
+    return (await response.json()) as Record<string, unknown>;
   } catch {
     return {};
   }
@@ -75,14 +74,10 @@ async function callWithFailover(
   let lastResponse: Response | null = null;
 
   for (const key of keys) {
-    try {
-      const response = await apiFetch(url, key);
-      lastResponse = response;
-      if (!EXHAUSTED.has(response.status)) {
-        return response;
-      }
-    } catch {
-      continue;
+    const response = await apiFetch(url, key);
+    lastResponse = response;
+    if (!EXHAUSTED.has(response.status)) {
+      return response;
     }
   }
 
@@ -120,9 +115,7 @@ export async function fetchTranscript(
       ? { kind: 'pending', jobId: body.jobId }
       : { kind: 'error', status: 502 };
   }
-  if (!response.ok) {
-    return { kind: 'error', status: response.status >= 500 ? 503 : response.status };
-  }
+  if (!response.ok) return { kind: 'error', status: response.status };
   return toOk(await readBody(response));
 }
 
@@ -133,9 +126,7 @@ export async function fetchJob(jobId: string, keys: string[], apiFetch: ApiFetch
   // The provider drops a finished job after an hour: a 404 here means the wait is over, not that
   // the video has no transcript.
   if (response.status === 404) return { kind: 'error', status: 502 };
-  if (!response.ok) {
-    return { kind: 'error', status: response.status >= 500 ? 503 : response.status };
-  }
+  if (!response.ok) return { kind: 'error', status: response.status };
   const body = await readBody(response);
   if (body.status === 'failed') return { kind: 'error', status: 502 };
   if (body.status !== 'completed') return { kind: 'pending' };

@@ -124,7 +124,7 @@ describe('fetchTranscript', () => {
 
   it('reports no successful response from any key as a gateway error', async () => {
     const { fetch } = stub(new Response(null, { status: 500 }));
-    expect(await fetchTranscript('abc', ['k1'], fetch)).toEqual({ kind: 'error', status: 503 });
+    expect(await fetchTranscript('abc', ['k1'], fetch)).toEqual({ kind: 'error', status: 500 });
   });
 });
 
