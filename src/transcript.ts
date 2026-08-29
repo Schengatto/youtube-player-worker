@@ -200,8 +200,10 @@ export async function handleTranscript(
 
   if (keys.length === 0) return { status: 503, body: { error: 'Transcript unavailable' } };
 
-  // A job id left over from a previous call means this video is already being prepared. The stale
-  // job key is left to expire on its own: once the transcript is cached the lookup above wins.
+  // A job id left over from a previous call means this video is already being prepared. A job that
+  // succeeds or is still running leaves its key to expire on its own, since once the transcript is
+  // cached the lookup above wins; a job that fails terminally is deleted below, or the video would
+  // stay pinned to the failing job for the rest of the key's TTL.
   const jobId = await store.get(jobCacheKey(videoId));
   const outcome = jobId
     ? await fetchJob(jobId, keys, apiFetch)

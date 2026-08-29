@@ -379,7 +379,7 @@ export default {
     // answers 200 for everything, while this endpoint has its own KV cache and needs 202/429/503.
     if (url.pathname === '/transcript') {
       const videoId = (url.searchParams.get('videoId') || '').trim();
-      if (!VIDEO_ID_PATTERN.test(videoId)) return errorResponse('Missing videoId parameter', 400, cors);
+      if (!VIDEO_ID_PATTERN.test(videoId)) return errorResponse('Missing or invalid videoId parameter', 400, cors);
 
       try {
         const reply = await handleTranscript(
