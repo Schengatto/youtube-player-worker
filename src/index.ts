@@ -59,6 +59,9 @@ function errorResponse(message: string, status: number, cors: Record<string, str
 /** A radio answer is stable for a long time and costs several subrequests to rebuild. */
 const RADIO_CACHE_TTL = 7 * 86400;
 
+/** Real ids are 11 characters; the wider bound is slack, not a licence to send anything. */
+const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{6,32}$/;
+
 function getCacheKey(url: URL): string {
   // Seeds that differ only by case or padding name the same song, so they share an entry.
   if (url.pathname === '/radio') {
@@ -376,15 +379,21 @@ export default {
     // answers 200 for everything, while this endpoint has its own KV cache and needs 202/429/503.
     if (url.pathname === '/transcript') {
       const videoId = (url.searchParams.get('videoId') || '').trim();
-      if (!videoId) return errorResponse('Missing videoId parameter', 400, cors);
+      if (!VIDEO_ID_PATTERN.test(videoId)) return errorResponse('Missing videoId parameter', 400, cors);
 
-      const reply = await handleTranscript(
-        videoId,
-        parseApiKeys(env.TRANSCRIPT_API_KEYS),
-        env.TRANSCRIPTS as unknown as TranscriptStore,
-        liveFetch,
-      );
-      return json(reply.body, reply.status, cors);
+      try {
+        const reply = await handleTranscript(
+          videoId,
+          parseApiKeys(env.TRANSCRIPT_API_KEYS),
+          env.TRANSCRIPTS as unknown as TranscriptStore,
+          liveFetch,
+        );
+        return json(reply.body, reply.status, cors);
+      } catch {
+        // Without this the runtime answers 500 with no CORS headers and the browser sees an opaque
+        // network error. The cause is never echoed back.
+        return errorResponse('Transcript unavailable', 503, cors);
+      }
     }
 
     const cacheTtl = url.pathname === '/radio' ? RADIO_CACHE_TTL : parseInt(env.CACHE_TTL || '600');

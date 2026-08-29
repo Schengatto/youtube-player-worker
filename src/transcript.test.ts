@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   parseApiKeys,
+  liveFetch,
   mapSegments,
   transcriptCacheKey,
   jobCacheKey,
@@ -64,13 +65,16 @@ describe('cache keys', () => {
   });
 });
 
-function stub(...responses: Response[]): { fetch: ApiFetch; keysUsed: string[] } {
+function stub(...responses: Response[]): { fetch: ApiFetch; keysUsed: string[]; urls: string[] } {
   const keysUsed: string[] = [];
+  const urls: string[] = [];
   let call = 0;
   return {
     keysUsed,
-    fetch: async (_url, key) => {
+    urls,
+    fetch: async (url, key) => {
       keysUsed.push(key);
+      urls.push(url);
       return responses[Math.min(call++, responses.length - 1)]!;
     },
   };
@@ -130,6 +134,83 @@ describe('fetchTranscript', () => {
     const { fetch } = stub(new Response(null, { status: 500 }));
     expect(await fetchTranscript('abc', ['k1'], fetch)).toEqual({ kind: 'error', status: 500 });
   });
+
+  it('reports a provider that cannot be reached as unavailable instead of throwing', async () => {
+    const fetch: ApiFetch = async () => {
+      throw new TypeError('network error');
+    };
+    expect(await fetchTranscript('abc', ['k1'], fetch)).toEqual({ kind: 'error', status: 503 });
+  });
+
+  it('moves to the next key when a request fails outright', async () => {
+    const keysUsed: string[] = [];
+    const fetch: ApiFetch = async (_url, key) => {
+      keysUsed.push(key);
+      if (key === 'k1') throw new TypeError('network error');
+      return jsonResponse({ lang: 'en', content: [{ text: 'hi', offset: 0, duration: 1000 }] });
+    };
+
+    expect(await fetchTranscript('abc', ['k1', 'k2'], fetch)).toEqual({
+      kind: 'ok',
+      lang: 'en',
+      segments: [{ start: 0, dur: 1, text: 'hi' }],
+    });
+    expect(keysUsed).toEqual(['k1', 'k2']);
+  });
+
+  it('refuses to read a payload whose content is not a list, so it is never cached as empty', async () => {
+    for (const content of [undefined, null, 'ciao', { text: 'ciao' }]) {
+      const { fetch } = stub(jsonResponse({ lang: 'it', content }));
+      expect(await fetchTranscript('abc', ['k1'], fetch)).toEqual({ kind: 'error', status: 502 });
+    }
+  });
+
+  it('still reports a readable but unusable list as empty', async () => {
+    const { fetch } = stub(jsonResponse({ lang: 'it', content: [{ offset: 0 }] }));
+    expect(await fetchTranscript('abc', ['k1'], fetch)).toEqual({ kind: 'empty' });
+  });
+});
+
+describe('request shape', () => {
+  it('asks the YouTube transcript endpoint, whose fixed cost is the point of this project', async () => {
+    const { fetch, urls } = stub(jsonResponse({ lang: 'it', content: [] }));
+    await fetchTranscript('dQw4w9WgXcQ', ['k1'], fetch);
+    expect(urls).toEqual(['https://api.supadata.ai/v1/youtube/transcript?videoId=dQw4w9WgXcQ']);
+  });
+
+  it('polls the job endpoint, which is not under /youtube/', async () => {
+    const { fetch, urls } = stub(jsonResponse({ status: 'queued' }));
+    await fetchJob('job-42', ['k1'], fetch);
+    expect(urls).toEqual(['https://api.supadata.ai/v1/transcript/job-42']);
+  });
+
+  it('carries the key in the header and never in the URL', async () => {
+    const { fetch, urls, keysUsed } = stub(jsonResponse({ lang: 'it', content: [] }));
+    await fetchTranscript('abc', ['sk-not-in-the-url'], fetch);
+
+    expect(keysUsed).toEqual(['sk-not-in-the-url']);
+    expect(urls[0]).not.toContain('sk-not-in-the-url');
+  });
+
+  it('sends the key as the x-api-key header, which is what liveFetch is for', async () => {
+    const original = globalThis.fetch;
+    const calls: { url: string; init?: RequestInit }[] = [];
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      calls.push({ url, init });
+      return new Response(null, { status: 200 });
+    }) as typeof globalThis.fetch;
+
+    try {
+      await liveFetch('https://api.supadata.ai/v1/youtube/transcript?videoId=abc', 'sk-secret');
+    } finally {
+      globalThis.fetch = original;
+    }
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe('https://api.supadata.ai/v1/youtube/transcript?videoId=abc');
+    expect(new Headers(calls[0]!.init!.headers).get('x-api-key')).toBe('sk-secret');
+    expect(calls[0]!.url).not.toContain('sk-secret');
+  });
 });
 
 describe('fetchJob', () => {
@@ -163,14 +244,19 @@ describe('fetchJob', () => {
 function memoryStore(seed: Record<string, string> = {}) {
   const data = new Map<string, string>(Object.entries(seed));
   const writes: { key: string; value: string; ttl?: number }[] = [];
+  const deletes: string[] = [];
   const store: TranscriptStore = {
     get: async key => data.get(key) ?? null,
     put: async (key, value, options) => {
       data.set(key, value);
       writes.push({ key, value, ttl: options?.expirationTtl });
     },
+    delete: async key => {
+      data.delete(key);
+      deletes.push(key);
+    },
   };
-  return { store, writes };
+  return { store, writes, deletes };
 }
 
 const neverCalled: ApiFetch = async () => {
@@ -258,5 +344,36 @@ describe('handleTranscript', () => {
 
     expect(reply.status).toBe(202);
     expect(writes).toEqual([]);
+  });
+
+  it('never writes anything into the cache when the attempt ends in an error', async () => {
+    const { fetch } = stub(new Response(null, { status: 500 }));
+    const { store, writes } = memoryStore();
+
+    const reply = await handleTranscript('abc', ['k1'], store, fetch);
+
+    expect(reply.status).toBe(500);
+    expect(writes).toEqual([]);
+  });
+
+  it('drops a failed job so the next call starts over instead of retrying it for half an hour', async () => {
+    const { fetch } = stub(jsonResponse({ status: 'failed' }));
+    const { store, writes, deletes } = memoryStore({ 'job:abc': 'j-1' });
+
+    const reply = await handleTranscript('abc', ['k1'], store, fetch);
+
+    expect(reply.status).toBe(502);
+    expect(deletes).toEqual(['job:abc']);
+    expect(writes).toEqual([]);
+    expect(await store.get('job:abc')).toBeNull();
+  });
+
+  it('keeps the job id while the job is merely still running', async () => {
+    const { fetch } = stub(jsonResponse({ status: 'queued' }));
+    const { store, deletes } = memoryStore({ 'job:abc': 'j-1' });
+
+    await handleTranscript('abc', ['k1'], store, fetch);
+
+    expect(deletes).toEqual([]);
   });
 });

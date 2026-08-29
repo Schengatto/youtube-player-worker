@@ -1,6 +1,8 @@
 import type { TranscriptSegment, TranscriptResult } from './types';
 
 const API_BASE = 'https://api.supadata.ai/v1/youtube/transcript';
+/** Deliberately not under /youtube/: the provider serves job results from the generic path. */
+const JOB_BASE = 'https://api.supadata.ai/v1/transcript';
 const EXHAUSTED = new Set([402, 429]);
 
 export type TranscriptOutcome =
@@ -74,7 +76,14 @@ async function callWithFailover(
   let lastResponse: Response | null = null;
 
   for (const key of keys) {
-    const response = await apiFetch(url, key);
+    let response: Response;
+    try {
+      response = await apiFetch(url, key);
+    } catch {
+      // An unreachable provider is not a usable response: try the next key, then fall through to
+      // the 503 the callers return when no key produced one.
+      continue;
+    }
     lastResponse = response;
     if (!EXHAUSTED.has(response.status)) {
       return response;
@@ -91,6 +100,10 @@ async function callWithFailover(
 }
 
 function toOk(body: Record<string, unknown>): TranscriptOutcome {
+  // Only a payload we can actually read may become 'empty', which is the one negative outcome that
+  // gets cached: a changed or truncated shape must never be stored as "this video has no subtitles".
+  if (!Array.isArray(body.content)) return { kind: 'error', status: 502 };
+
   const segments = mapSegments(body.content);
   if (segments.length === 0) return { kind: 'empty' };
   return { kind: 'ok', lang: typeof body.lang === 'string' ? body.lang : '', segments };
@@ -120,7 +133,7 @@ export async function fetchTranscript(
 }
 
 export async function fetchJob(jobId: string, keys: string[], apiFetch: ApiFetch): Promise<TranscriptOutcome> {
-  const response = await callWithFailover(`${API_BASE}/${encodeURIComponent(jobId)}`, keys, apiFetch);
+  const response = await callWithFailover(`${JOB_BASE}/${encodeURIComponent(jobId)}`, keys, apiFetch);
   if (response === 'exhausted') return { kind: 'quota' };
   if (!response) return { kind: 'error', status: 503 };
   // The provider drops a finished job after an hour: a 404 here means the wait is over, not that
@@ -137,6 +150,7 @@ export async function fetchJob(jobId: string, keys: string[], apiFetch: ApiFetch
 export interface TranscriptStore {
   get(key: string): Promise<string | null>;
   put(key: string, value: string, options?: { expirationTtl: number }): Promise<void>;
+  delete(key: string): Promise<void>;
 }
 
 export interface TranscriptReply {
@@ -192,6 +206,10 @@ export async function handleTranscript(
   const outcome = jobId
     ? await fetchJob(jobId, keys, apiFetch)
     : await fetchTranscript(videoId, keys, apiFetch);
+
+  // A job that ended badly would otherwise be re-read until its key expires, wedging the video for
+  // half an hour: drop it so the next request starts a fresh transcript request.
+  if (jobId && outcome.kind === 'error') await store.delete(jobCacheKey(videoId));
 
   return persist(videoId, outcome, store);
 }
