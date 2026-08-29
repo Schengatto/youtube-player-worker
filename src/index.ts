@@ -7,6 +7,7 @@ import {
 } from './recent';
 import { parseRadioLimit, radioCacheKey, canonicalSeed, similarTracks, resolveVideos } from './radio';
 import { handleLogin, handleCallback, handleImport } from './youtube-oauth';
+import { handleTranscript, parseApiKeys, liveFetch, type TranscriptStore } from './transcript';
 import { withDurations } from './duration';
 import { escapeHtml } from './html';
 
@@ -369,6 +370,21 @@ export default {
         const typed = err as { status?: number; message?: string };
         return errorResponse(typed.message || 'Import failed', typed.status || 500, cors);
       }
+    }
+
+    // Deliberately ahead of the generic pipeline below: that one caches in caches.default and
+    // answers 200 for everything, while this endpoint has its own KV cache and needs 202/429/503.
+    if (url.pathname === '/transcript') {
+      const videoId = (url.searchParams.get('videoId') || '').trim();
+      if (!videoId) return errorResponse('Missing videoId parameter', 400, cors);
+
+      const reply = await handleTranscript(
+        videoId,
+        parseApiKeys(env.TRANSCRIPT_API_KEYS),
+        env.TRANSCRIPTS as unknown as TranscriptStore,
+        liveFetch,
+      );
+      return json(reply.body, reply.status, cors);
     }
 
     const cacheTtl = url.pathname === '/radio' ? RADIO_CACHE_TTL : parseInt(env.CACHE_TTL || '600');

@@ -9,6 +9,9 @@ export interface Env {
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
   LASTFM_API_KEY: string;
+  /** Comma-separated list, tried in order. Absent means the endpoint answers 503. */
+  TRANSCRIPT_API_KEYS?: string;
+  TRANSCRIPTS: KVNamespace;
 }
 
 export interface Video {
