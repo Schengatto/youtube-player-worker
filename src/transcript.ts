@@ -1,4 +1,4 @@
-import type { TranscriptSegment } from './types';
+import type { TranscriptSegment, TranscriptResult } from './types';
 
 const API_BASE = 'https://api.supadata.ai/v1/youtube/transcript';
 const EXHAUSTED = new Set([402, 429]);
@@ -131,4 +131,67 @@ export async function fetchJob(jobId: string, keys: string[], apiFetch: ApiFetch
   if (body.status === 'failed') return { kind: 'error', status: 502 };
   if (body.status !== 'completed') return { kind: 'pending' };
   return toOk(body);
+}
+
+/** The slice of KVNamespace this module needs, so the tests can use a Map. */
+export interface TranscriptStore {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string, options?: { expirationTtl: number }): Promise<void>;
+}
+
+export interface TranscriptReply {
+  status: number;
+  body: unknown;
+}
+
+function toTranscriptResult(videoId: string, lang: string, segments: TranscriptSegment[]): TranscriptResult {
+  return { videoId, lang, segments };
+}
+
+async function persist(videoId: string, outcome: TranscriptOutcome, store: TranscriptStore): Promise<TranscriptReply> {
+  switch (outcome.kind) {
+    case 'ok': {
+      const body = toTranscriptResult(videoId, outcome.lang, outcome.segments);
+      // No expiry: the text of a video does not change, so each video costs one request for ever.
+      await store.put(transcriptCacheKey(videoId), JSON.stringify(body));
+      return { status: 200, body };
+    }
+    case 'empty': {
+      const body = toTranscriptResult(videoId, '', []);
+      await store.put(transcriptCacheKey(videoId), JSON.stringify(body), { expirationTtl: TRANSCRIPT_EMPTY_TTL });
+      return { status: 200, body };
+    }
+    case 'pending': {
+      // Caching a pending answer would leave this video without a transcript for ever.
+      if (outcome.jobId) {
+        await store.put(jobCacheKey(videoId), outcome.jobId, { expirationTtl: TRANSCRIPT_JOB_TTL });
+      }
+      return { status: 202, body: { status: 'pending', retryAfter: TRANSCRIPT_RETRY_AFTER } };
+    }
+    case 'quota':
+      return { status: 429, body: { error: 'Transcript quota exhausted' } };
+    default:
+      return { status: outcome.status, body: { error: 'Transcript failed' } };
+  }
+}
+
+export async function handleTranscript(
+  videoId: string,
+  keys: string[],
+  store: TranscriptStore,
+  apiFetch: ApiFetch,
+): Promise<TranscriptReply> {
+  const cached = await store.get(transcriptCacheKey(videoId));
+  if (cached) return { status: 200, body: JSON.parse(cached) };
+
+  if (keys.length === 0) return { status: 503, body: { error: 'Transcript unavailable' } };
+
+  // A job id left over from a previous call means this video is already being prepared. The stale
+  // job key is left to expire on its own: once the transcript is cached the lookup above wins.
+  const jobId = await store.get(jobCacheKey(videoId));
+  const outcome = jobId
+    ? await fetchJob(jobId, keys, apiFetch)
+    : await fetchTranscript(videoId, keys, apiFetch);
+
+  return persist(videoId, outcome, store);
 }

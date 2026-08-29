@@ -6,7 +6,11 @@ import {
   jobCacheKey,
   fetchTranscript,
   fetchJob,
+  handleTranscript,
+  TRANSCRIPT_EMPTY_TTL,
+  TRANSCRIPT_JOB_TTL,
   type ApiFetch,
+  type TranscriptStore,
 } from './transcript';
 
 describe('parseApiKeys', () => {
@@ -153,5 +157,106 @@ describe('fetchJob', () => {
   it('turns an expired job into an error rather than an endless wait', async () => {
     const { fetch } = stub(new Response(null, { status: 404 }));
     expect(await fetchJob('j-1', ['k1'], fetch)).toEqual({ kind: 'error', status: 502 });
+  });
+});
+
+function memoryStore(seed: Record<string, string> = {}) {
+  const data = new Map<string, string>(Object.entries(seed));
+  const writes: { key: string; value: string; ttl?: number }[] = [];
+  const store: TranscriptStore = {
+    get: async key => data.get(key) ?? null,
+    put: async (key, value, options) => {
+      data.set(key, value);
+      writes.push({ key, value, ttl: options?.expirationTtl });
+    },
+  };
+  return { store, writes };
+}
+
+const neverCalled: ApiFetch = async () => {
+  throw new Error('the provider must not be called');
+};
+
+describe('handleTranscript', () => {
+  it('answers from cache without touching the provider', async () => {
+    const cached = { videoId: 'abc', lang: 'it', segments: [{ start: 0, dur: 1, text: 'ciao' }] };
+    const { store } = memoryStore({ 't:abc': JSON.stringify(cached) });
+
+    expect(await handleTranscript('abc', ['k1'], store, neverCalled)).toEqual({ status: 200, body: cached });
+  });
+
+  it('answers 503 when no key is configured', async () => {
+    const { store } = memoryStore();
+    const reply = await handleTranscript('abc', [], store, neverCalled);
+    expect(reply.status).toBe(503);
+  });
+
+  it('caches a transcript for ever, because the text of a video does not change', async () => {
+    const { fetch } = stub(jsonResponse({ lang: 'it', content: [{ text: 'ciao', offset: 0, duration: 1000 }] }));
+    const { store, writes } = memoryStore();
+
+    const reply = await handleTranscript('abc', ['k1'], store, fetch);
+
+    expect(reply).toEqual({
+      status: 200,
+      body: { videoId: 'abc', lang: 'it', segments: [{ start: 0, dur: 1, text: 'ciao' }] },
+    });
+    expect(writes).toEqual([{ key: 't:abc', value: JSON.stringify(reply.body), ttl: undefined }]);
+  });
+
+  it('caches a video without subtitles for a week, since they may appear later', async () => {
+    const { fetch } = stub(new Response(null, { status: 206 }));
+    const { store, writes } = memoryStore();
+
+    const reply = await handleTranscript('abc', ['k1'], store, fetch);
+
+    expect(reply.status).toBe(200);
+    expect(reply.body).toEqual({ videoId: 'abc', lang: '', segments: [] });
+    expect(writes[0]!.ttl).toBe(TRANSCRIPT_EMPTY_TTL);
+  });
+
+  it('never writes an exhausted quota into the cache', async () => {
+    const { fetch } = stub(new Response(null, { status: 429 }));
+    const { store, writes } = memoryStore();
+
+    const reply = await handleTranscript('abc', ['k1'], store, fetch);
+
+    expect(reply.status).toBe(429);
+    expect(writes).toEqual([]);
+  });
+
+  it('stores only the job id, never the pending answer itself', async () => {
+    const { fetch } = stub(jsonResponse({ jobId: 'j-1' }, 202));
+    const { store, writes } = memoryStore();
+
+    const reply = await handleTranscript('abc', ['k1'], store, fetch);
+
+    expect(reply.status).toBe(202);
+    expect(reply.body).toEqual({ status: 'pending', retryAfter: 5 });
+    expect(writes).toEqual([{ key: 'job:abc', value: 'j-1', ttl: TRANSCRIPT_JOB_TTL }]);
+  });
+
+  it('follows the job on the next call and caches the finished transcript', async () => {
+    const { fetch } = stub(jsonResponse({
+      status: 'completed',
+      lang: 'it',
+      content: [{ text: 'ciao', offset: 0, duration: 1000 }],
+    }));
+    const { store, writes } = memoryStore({ 'job:abc': 'j-1' });
+
+    const reply = await handleTranscript('abc', ['k1'], store, fetch);
+
+    expect(reply.status).toBe(200);
+    expect(writes).toEqual([{ key: 't:abc', value: JSON.stringify(reply.body), ttl: undefined }]);
+  });
+
+  it('keeps answering pending while the job is still running, without rewriting the job id', async () => {
+    const { fetch } = stub(jsonResponse({ status: 'queued' }));
+    const { store, writes } = memoryStore({ 'job:abc': 'j-1' });
+
+    const reply = await handleTranscript('abc', ['k1'], store, fetch);
+
+    expect(reply.status).toBe(202);
+    expect(writes).toEqual([]);
   });
 });
