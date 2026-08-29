@@ -36,6 +36,20 @@ describe('getVideoDetails', () => {
     expect(details).toMatchObject({ description: 'D', viewCount: '10', likeCount: '2', commentCount: '1' });
   });
 
+  // A video reopened from a bare ?v= id arrives with a placeholder title and no channel at all,
+  // so the app cannot offer "follow" or "subscribe" until these come back from here.
+  it('reports the title and the channel, which a video opened from a bare id cannot know', async () => {
+    stubResponse(detailsItem());
+    const details = await getVideoDetails('key', 'abc');
+    expect(details).toMatchObject({ title: 'T', channel: 'C', channelId: 'UC1' });
+  });
+
+  it('decodes the entities YouTube leaves in the title', async () => {
+    stubResponse(detailsItem({ title: 'Rock &amp; Roll' }));
+    const details = await getVideoDetails('key', 'abc');
+    expect(details?.title).toBe('Rock & Roll');
+  });
+
   it('returns null when the video does not exist', async () => {
     stubResponse({ items: [] });
     expect(await getVideoDetails('key', 'missing')).toBeNull();

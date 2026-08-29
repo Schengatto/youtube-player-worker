@@ -32,6 +32,14 @@ export interface VideoDetails {
   commentCount: string;
   /** YouTube category, '10' being Music. Absent on the fallback path, which does not report it. */
   categoryId?: string;
+  /**
+   * Identity of the video, for a client that opened it from a bare id and knows nothing else
+   * about it. All three ride along in the snippet this call already asks for, so they cost no
+   * extra quota. Absent on the fallback path.
+   */
+  title?: string;
+  channel?: string;
+  channelId?: string;
 }
 
 export interface VideoComment {

@@ -11,4 +11,4 @@ RATE_LIMIT_WINDOW = 60
 
 [[kv_namespaces]]
 binding = "TRANSCRIPTS"
-id = "REPLACE_WITH_NAMESPACE_ID"
+id = "5d57618bbf624235938edf2a16866318"
