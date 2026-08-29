@@ -210,6 +210,11 @@ export async function getVideoDetails(apiKey: string, videoId: string): Promise<
     commentCount: item.statistics?.commentCount || '0',
     // Already part of the snippet this call asks for, so it costs nothing extra.
     ...(item.snippet.categoryId ? { categoryId: item.snippet.categoryId } : {}),
+    // Same snippet, same reason. A client that opened the video from a bare id has no other
+    // way to learn who published it, and without the channel it cannot offer to follow it.
+    title: decodeHtmlEntities(item.snippet.title),
+    channel: item.snippet.channelTitle,
+    channelId: item.snippet.channelId,
   };
 }
 
