@@ -53,3 +53,16 @@ export interface CommentsResult {
   comments: VideoComment[];
   nextPageToken?: string;
 }
+
+export interface TranscriptSegment {
+  /** Seconds. The provider speaks milliseconds; the conversion happens in the worker. */
+  start: number;
+  dur: number;
+  text: string;
+}
+
+export interface TranscriptResult {
+  videoId: string;
+  lang: string;
+  segments: TranscriptSegment[];
+}
