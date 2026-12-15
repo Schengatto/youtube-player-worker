@@ -53,3 +53,15 @@ export interface CommentsResult {
   comments: VideoComment[];
   nextPageToken?: string;
 }
+
+export interface TranscriptSegment {
+  start: number;
+  dur: number;
+  text: string;
+}
+
+export interface TranscriptResult {
+  videoId: string;
+  lang: string;
+  segments: TranscriptSegment[];
+}
