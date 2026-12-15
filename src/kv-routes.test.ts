@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
-import { routeTranscript, routeSummary } from './kv-routes';
+import { routeTranscript, routeSummary, answerKvRoute } from './kv-routes';
+import type { RateLimiter } from './rate-limit';
 import { memoryStore } from './test-support/memory-store';
 import type { Env } from './types';
 
@@ -94,5 +95,76 @@ describe('routeSummary', () => {
 
     expect(run).toHaveBeenCalledTimes(1);
     expect(reply.status).toBe(200);
+  });
+});
+
+function limiterWith(success: boolean) {
+  const keys: string[] = [];
+  const limiter: RateLimiter = {
+    limit: async ({ key }) => {
+      keys.push(key);
+      return { success };
+    },
+  };
+  return { limiter, keys };
+}
+
+describe('rate limit per client IP', () => {
+  it('limits an uncached transcript by IP and answers 429 when over the limit', async () => {
+    const { limiter, keys } = limiterWith(false);
+    const env = { ...envWith({}, 'k1'), SUMMARY_RATE_LIMITER: limiter } as Env;
+
+    const reply = await routeTranscript(requestFor('?videoId=dQw4w9WgXcQ'), env, '1.2.3.4');
+
+    expect(reply.status).toBe(429);
+    expect(keys).toEqual(['transcript:1.2.3.4']);
+  });
+
+  it('limits an uncached summary by IP and answers 429 when over the limit', async () => {
+    const { limiter, keys } = limiterWith(false);
+    const transcript = { videoId: 'dQw4w9WgXcQ', lang: 'en', segments: [{ start: 0, dur: 1, text: 'hello' }] };
+    const env = { ...summaryEnvWith({ 't:dQw4w9WgXcQ': JSON.stringify(transcript) }), SUMMARY_RATE_LIMITER: limiter } as Env;
+
+    const reply = await routeSummary(summaryRequestFor('?videoId=dQw4w9WgXcQ&lang=en'), env, '1.2.3.4');
+
+    expect(reply.status).toBe(429);
+    expect(keys).toEqual(['summary:1.2.3.4']);
+  });
+
+  it('does not touch the limiter for a cached transcript', async () => {
+    const { limiter, keys } = limiterWith(false);
+    const cached = { videoId: 'dQw4w9WgXcQ', lang: 'en', segments: [] };
+    const env = { ...envWith({ 't:dQw4w9WgXcQ': JSON.stringify(cached) }, 'k1'), SUMMARY_RATE_LIMITER: limiter } as Env;
+
+    expect((await routeTranscript(requestFor('?videoId=dQw4w9WgXcQ'), env, '1.2.3.4')).status).toBe(200);
+    expect(keys).toEqual([]);
+  });
+});
+
+describe('answerKvRoute', () => {
+  const failingEnv = {
+    TRANSCRIPTS: { get: async () => { throw new Error('kv down'); }, put: async () => {} },
+    TRANSCRIPT_API_KEYS: 'k1',
+  } as unknown as Env;
+
+  it('answers 500 with a fixed body when the transcript route throws', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const reply = await answerKvRoute(requestFor('?videoId=dQw4w9WgXcQ'), failingEnv, '1.2.3.4');
+
+    expect(reply).toEqual({ status: 500, body: { error: 'Internal server error' } });
+  });
+
+  it('answers 500 with a fixed body when the summary route throws', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const reply = await answerKvRoute(summaryRequestFor('?videoId=dQw4w9WgXcQ&lang=en'), failingEnv, '1.2.3.4');
+
+    expect(reply).toEqual({ status: 500, body: { error: 'Internal server error' } });
+  });
+
+  it('sends /summary to the summary route and /transcript to the transcript route', async () => {
+    expect((await answerKvRoute(summaryRequestFor('?lang=en'), summaryEnvWith({}), '1.2.3.4')).status).toBe(400);
+    expect((await answerKvRoute(requestFor(''), envWith(), '1.2.3.4')).body).toEqual({ error: 'Missing videoId parameter' });
   });
 });

@@ -68,7 +68,7 @@ export async function fetchTranscript(videoId: string, keys: string[], apiFetch:
     return typeof body.jobId === 'string' ? { kind: 'pending', jobId: body.jobId } : { kind: 'error', status: 502 };
   }
 
-  if (!response.ok) return { kind: 'error', status: response.status };
+  if (!response.ok) return { kind: 'error', status: response.status === 404 ? 404 : 502 };
   return toOk(await readBody(response));
 }
 
@@ -77,7 +77,7 @@ export async function fetchJob(jobId: string, keys: string[], apiFetch: ApiFetch
   if (!response) return { kind: 'error', status: 503 };
   if (EXHAUSTED.has(response.status)) return { kind: 'quota' };
   if (response.status === 404) return { kind: 'error', status: 502 };
-  if (!response.ok) return { kind: 'error', status: response.status };
+  if (!response.ok) return { kind: 'error', status: 502 };
 
   const body = await readBody(response);
   if (body.status === 'failed') return { kind: 'error', status: 502 };

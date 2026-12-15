@@ -1,4 +1,5 @@
-import { isVideoId, transcriptCacheKey, type TranscriptReply, type TranscriptStore } from './transcript';
+import { isVideoId, readCachedJson, transcriptCacheKey, type TranscriptReply, type TranscriptStore } from './transcript';
+import { ALWAYS_ADMIT, RATE_LIMITED_REPLY, type Admission } from './rate-limit';
 import {
   SUMMARY_CHUNK_CHARS,
   SUMMARY_MAX_CHARS,
@@ -21,19 +22,9 @@ export interface SummaryAi {
 const NO_TRANSCRIPT: TranscriptReply = { status: 409, body: { reason: 'no-transcript' } };
 const AI_UNAVAILABLE: TranscriptReply = { status: 503, body: { reason: 'ai-unavailable' } };
 
-function parseJson(raw: string): unknown {
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
-}
-
 async function readTranscriptText(videoId: string, store: TranscriptStore): Promise<string> {
-  const raw = await store.get(transcriptCacheKey(videoId));
-  if (!raw) return '';
-
-  const segments = (parseJson(raw) as { segments?: unknown } | null)?.segments;
+  const transcript = await readCachedJson(store, transcriptCacheKey(videoId));
+  const segments = (transcript as { segments?: unknown } | null)?.segments;
   if (!Array.isArray(segments)) return '';
 
   return segments
@@ -72,14 +63,15 @@ export async function handleSummary(
   lang: string,
   store: TranscriptStore,
   ai: SummaryAi,
+  admit: Admission = ALWAYS_ADMIT,
 ): Promise<TranscriptReply> {
   if (!isVideoId(videoId) || !isSummaryLang(lang)) {
     return { status: 400, body: { error: 'Invalid videoId or lang parameter' } };
   }
 
   const cacheKey = summaryCacheKey(videoId, lang);
-  const cached = await store.get(cacheKey);
-  if (cached) return { status: 200, body: JSON.parse(cached) };
+  const cached = await readCachedJson(store, cacheKey);
+  if (cached) return { status: 200, body: cached };
 
   const text = await readTranscriptText(videoId, store);
   if (!text) return NO_TRANSCRIPT;
@@ -87,10 +79,12 @@ export async function handleSummary(
   const chunks = chunkText(text, SUMMARY_CHUNK_CHARS);
   if (chunks.length > SUMMARY_MAX_CHUNKS) return AI_UNAVAILABLE;
 
+  if (!(await admit())) return RATE_LIMITED_REPLY;
+
   const summary = await summarizeChunks(chunks, lang, ai);
   if (!summary) return AI_UNAVAILABLE;
 
   const body = { videoId, lang, summary: summary.slice(0, SUMMARY_MAX_CHARS) };
-  await store.put(cacheKey, JSON.stringify(body));
+  await store.put(cacheKey, JSON.stringify(body)).catch(() => undefined);
   return { status: 200, body };
 }

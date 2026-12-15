@@ -9,7 +9,7 @@ import { parseRadioLimit, radioCacheKey, canonicalSeed, similarTracks, resolveVi
 import { handleLogin, handleCallback, handleImport } from './youtube-oauth';
 import { withDurations } from './duration';
 import { escapeHtml } from './html';
-import { routeTranscript, routeSummary } from './kv-routes';
+import { answerKvRoute } from './kv-routes';
 
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
 
@@ -372,13 +372,8 @@ export default {
       }
     }
 
-    if (url.pathname === '/transcript') {
-      const reply = await routeTranscript(url, env);
-      return json(reply.body, reply.status, cors);
-    }
-
-    if (url.pathname === '/summary') {
-      const reply = await routeSummary(url, env);
+    if (url.pathname === '/transcript' || url.pathname === '/summary') {
+      const reply = await answerKvRoute(url, env, clientIp);
       return json(reply.body, reply.status, cors);
     }
 

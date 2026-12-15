@@ -1,5 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
+  readCachedJson,
+  TRANSCRIPT_FAILED_JOB_TTL,
   parseApiKeys,
   transcriptCacheKey,
   jobCacheKey,
@@ -62,7 +64,71 @@ const neverCalled: ApiFetch = async () => {
   throw new Error('the provider must not be called');
 };
 
+describe('readCachedJson', () => {
+  it('returns the parsed object', async () => {
+    const { store } = memoryStore({ k: '{"a":1}' });
+    expect(await readCachedJson(store, 'k')).toEqual({ a: 1 });
+  });
+
+  it.each(['', '{broken', 'null', '42', '"text"'])('treats %j as a cache miss', async raw => {
+    const { store } = memoryStore({ k: raw });
+    expect(await readCachedJson(store, 'k')).toBeNull();
+  });
+
+  it('returns null for a missing key', async () => {
+    expect(await readCachedJson(memoryStore().store, 'k')).toBeNull();
+  });
+});
+
 describe('handleTranscript', () => {
+  it('treats a corrupt cached transcript as a miss and fetches again', async () => {
+    const { fetch } = stub(jsonResponse({ lang: 'it', content: [{ text: 'ciao', offset: 0, duration: 1000 }] }));
+    const { store } = memoryStore({ 't:abc': '{broken' });
+
+    expect((await handleTranscript('abc', ['k1'], store, fetch)).status).toBe(200);
+  });
+
+  it('answers 429 without calling the provider when the client is over the limit', async () => {
+    const { store } = memoryStore();
+
+    const reply = await handleTranscript('abc', ['k1'], store, neverCalled, async () => false);
+
+    expect(reply).toEqual({ status: 429, body: { error: 'Rate limit exceeded' } });
+  });
+
+  it('never consumes quota for a cache hit', async () => {
+    const cached = { videoId: 'abc', lang: 'it', segments: [] };
+    const { store } = memoryStore({ 't:abc': JSON.stringify(cached) });
+    const admit = vi.fn(async () => false);
+
+    expect((await handleTranscript('abc', ['k1'], store, neverCalled, admit)).status).toBe(200);
+    expect(admit).not.toHaveBeenCalled();
+  });
+
+  it('consumes one unit of quota for an uncached provider call', async () => {
+    const { fetch } = stub(jsonResponse({ lang: 'it', content: [{ text: 'ciao', offset: 0, duration: 1000 }] }));
+    const admit = vi.fn(async () => true);
+
+    await handleTranscript('abc', ['k1'], memoryStore().store, fetch, admit);
+
+    expect(admit).toHaveBeenCalledTimes(1);
+  });
+
+  it('shortens the job key when the job failed, so the next open starts a fresh request', async () => {
+    const { fetch } = stub(jsonResponse({ status: 'failed' }));
+    const { store, writes } = memoryStore({ 'job:abc': 'j-1' });
+
+    const reply = await handleTranscript('abc', ['k1'], store, fetch);
+
+    expect(reply.status).toBe(502);
+    expect(writes).toEqual([{ key: 'job:abc', value: 'j-1', ttl: TRANSCRIPT_FAILED_JOB_TTL }]);
+  });
+
+  it('answers 502 for an upstream failure other than 404', async () => {
+    const { fetch } = stub(new Response(null, { status: 401 }));
+    expect((await handleTranscript('abc', ['k1'], memoryStore().store, fetch)).status).toBe(502);
+  });
+
   it('answers from cache without touching the provider', async () => {
     const cached = { videoId: 'abc', lang: 'it', segments: [{ start: 0, dur: 1, text: 'ciao' }] };
     const { store } = memoryStore({ 't:abc': JSON.stringify(cached) });

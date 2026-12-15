@@ -1,3 +1,5 @@
+import type { RateLimiter } from './rate-limit';
+
 export interface Env {
   YOUTUBE_API_KEY: string;
   FALLBACK_API_URL: string;
@@ -11,6 +13,7 @@ export interface Env {
   LASTFM_API_KEY: string;
   TRANSCRIPT_API_KEYS?: string;
   TRANSCRIPTS: KVNamespace;
+  SUMMARY_RATE_LIMITER?: RateLimiter;
   AI: Ai;
 }
 

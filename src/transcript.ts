@@ -1,8 +1,10 @@
 import { fetchTranscript, fetchJob, type ApiFetch, type TranscriptOutcome } from './transcript-provider';
+import { ALWAYS_ADMIT, RATE_LIMITED_REPLY, type Admission } from './rate-limit';
 import type { TranscriptResult } from './types';
 
 export const TRANSCRIPT_EMPTY_TTL = 7 * 24 * 3600;
 export const TRANSCRIPT_JOB_TTL = 1800;
+export const TRANSCRIPT_FAILED_JOB_TTL = 60;
 export const TRANSCRIPT_RETRY_AFTER = 5;
 
 const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
@@ -23,6 +25,22 @@ export function isVideoId(value: string): boolean {
 
 export function parseApiKeys(raw: string | undefined): string[] {
   return (raw || '').split(',').map(key => key.trim()).filter(Boolean);
+}
+
+function parseJson(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+export async function readCachedJson(store: TranscriptStore, key: string): Promise<object | null> {
+  const raw = await store.get(key);
+  if (!raw) return null;
+
+  const parsed = parseJson(raw);
+  return typeof parsed === 'object' ? parsed : null;
 }
 
 export function transcriptCacheKey(videoId: string): string {
@@ -63,16 +81,20 @@ export async function handleTranscript(
   keys: string[],
   store: TranscriptStore,
   apiFetch: ApiFetch,
+  admit: Admission = ALWAYS_ADMIT,
 ): Promise<TranscriptReply> {
-  const cached = await store.get(transcriptCacheKey(videoId));
-  if (cached) return { status: 200, body: JSON.parse(cached) };
+  const cached = await readCachedJson(store, transcriptCacheKey(videoId));
+  if (cached) return { status: 200, body: cached };
 
   if (keys.length === 0) return { status: 503, body: { error: 'Transcript unavailable' } };
+  if (!(await admit())) return RATE_LIMITED_REPLY;
 
   const jobId = await store.get(jobCacheKey(videoId));
-  const outcome = jobId
-    ? await fetchJob(jobId, keys, apiFetch)
-    : await fetchTranscript(videoId, keys, apiFetch);
+  if (!jobId) return persist(videoId, await fetchTranscript(videoId, keys, apiFetch), store);
 
+  const outcome = await fetchJob(jobId, keys, apiFetch);
+  if (outcome.kind === 'error') {
+    await store.put(jobCacheKey(videoId), jobId, { expirationTtl: TRANSCRIPT_FAILED_JOB_TTL });
+  }
   return persist(videoId, outcome, store);
 }

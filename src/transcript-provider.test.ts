@@ -85,8 +85,18 @@ describe('fetchTranscript', () => {
 
   it('keeps a rejected key as an error rather than burning the other keys on it', async () => {
     const { fetch, keysUsed } = stub(new Response(null, { status: 401 }));
-    expect(await fetchTranscript('abc', ['k1', 'k2'], fetch)).toEqual({ kind: 'error', status: 401 });
+    expect(await fetchTranscript('abc', ['k1', 'k2'], fetch)).toEqual({ kind: 'error', status: 502 });
     expect(keysUsed).toEqual(['k1']);
+  });
+
+  it.each([403, 500, 503])('maps an upstream %i to 502', async status => {
+    const { fetch } = stub(new Response(null, { status }));
+    expect(await fetchTranscript('abc', ['k1'], fetch)).toEqual({ kind: 'error', status: 502 });
+  });
+
+  it('keeps an upstream 404 as 404', async () => {
+    const { fetch } = stub(new Response(null, { status: 404 }));
+    expect(await fetchTranscript('abc', ['k1'], fetch)).toEqual({ kind: 'error', status: 404 });
   });
 
   it('answers 503 when there is no key to try', async () => {
@@ -125,6 +135,11 @@ describe('fetchJob', () => {
 
   it('turns a failed job into an error so the client stops waiting', async () => {
     const { fetch } = stub(jsonResponse({ status: 'failed' }));
+    expect(await fetchJob('j-1', ['k1'], fetch)).toEqual({ kind: 'error', status: 502 });
+  });
+
+  it.each([401, 403, 500])('maps an upstream %i on a job to 502', async status => {
+    const { fetch } = stub(new Response(null, { status }));
     expect(await fetchJob('j-1', ['k1'], fetch)).toEqual({ kind: 'error', status: 502 });
   });
 

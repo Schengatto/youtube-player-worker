@@ -141,6 +141,54 @@ describe('handleSummary', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('treats a corrupt cached summary as a miss and summarizes again', async () => {
+    const { store } = memoryStore({
+      [`s:v1:${VIDEO}:it`]: '{broken',
+      [`t:${VIDEO}`]: JSON.stringify({ videoId: VIDEO, lang: 'en', segments: [segment] }),
+    });
+    const { ai, calls } = fakeAi();
+
+    expect((await handleSummary(VIDEO, 'it', store, ai)).status).toBe(200);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('still answers 200 when the cache write fails', async () => {
+    const { store } = cached([segment]);
+    store.put = async () => {
+      throw new Error('kv write limit');
+    };
+    const { ai } = fakeAi();
+
+    const reply = await handleSummary(VIDEO, 'it', store, ai);
+
+    expect(reply.status).toBe(200);
+    expect((reply.body as { summary: string }).summary).toBe('Summary');
+  });
+
+  it('answers 429 without calling AI when the client is over the limit', async () => {
+    const { ai, calls } = fakeAi();
+
+    const reply = await handleSummary(VIDEO, 'it', cached([segment]).store, ai, async () => false);
+
+    expect(reply).toEqual({ status: 429, body: { error: 'Rate limit exceeded' } });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('never consumes quota for a cached summary', async () => {
+    const { store } = memoryStore({ [`s:v1:${VIDEO}:it`]: JSON.stringify({ videoId: VIDEO, lang: 'it', summary: 'S' }) });
+    const admit = vi.fn(async () => false);
+
+    expect((await handleSummary(VIDEO, 'it', store, fakeAi().ai, admit)).status).toBe(200);
+    expect(admit).not.toHaveBeenCalled();
+  });
+
+  it('never consumes quota when there is no transcript', async () => {
+    const admit = vi.fn(async () => true);
+
+    expect((await handleSummary(VIDEO, 'it', memoryStore().store, fakeAi().ai, admit)).status).toBe(409);
+    expect(admit).not.toHaveBeenCalled();
+  });
+
   it('never needs the transcript provider: it reads KV only', async () => {
     const { ai } = fakeAi();
     const { store } = memoryStore();
