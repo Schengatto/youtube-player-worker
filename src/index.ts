@@ -9,6 +9,7 @@ import { parseRadioLimit, radioCacheKey, canonicalSeed, similarTracks, resolveVi
 import { handleLogin, handleCallback, handleImport } from './youtube-oauth';
 import { withDurations } from './duration';
 import { escapeHtml } from './html';
+import { routeTranscript } from './kv-routes';
 
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
 
@@ -369,6 +370,11 @@ export default {
         const typed = err as { status?: number; message?: string };
         return errorResponse(typed.message || 'Import failed', typed.status || 500, cors);
       }
+    }
+
+    if (url.pathname === '/transcript') {
+      const reply = await routeTranscript(url, env);
+      return json(reply.body, reply.status, cors);
     }
 
     const cacheTtl = url.pathname === '/radio' ? RADIO_CACHE_TTL : parseInt(env.CACHE_TTL || '600');

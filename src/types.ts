@@ -9,6 +9,8 @@ export interface Env {
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
   LASTFM_API_KEY: string;
+  TRANSCRIPT_API_KEYS?: string;
+  TRANSCRIPTS: KVNamespace;
 }
 
 export interface Video {

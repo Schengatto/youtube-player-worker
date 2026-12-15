@@ -8,3 +8,7 @@ ALLOWED_ORIGIN = "https://tube-too.netlify.app"
 CACHE_TTL = 600
 RATE_LIMIT_MAX = 60
 RATE_LIMIT_WINDOW = 60
+
+[[kv_namespaces]]
+binding = "TRANSCRIPTS"
+id = "REPLACE_WITH_NAMESPACE_ID"
