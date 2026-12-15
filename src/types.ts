@@ -11,6 +11,7 @@ export interface Env {
   LASTFM_API_KEY: string;
   TRANSCRIPT_API_KEYS?: string;
   TRANSCRIPTS: KVNamespace;
+  AI: Ai;
 }
 
 export interface Video {
