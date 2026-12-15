@@ -24,7 +24,7 @@ const LANGUAGE_NAMES: Record<SummaryLang, string> = {
   hi: 'Hindi',
 };
 
-const DELIMITER_TAG = /<\/?transcript>/gi;
+const ANGLE_BRACKETS = /[<>]/g;
 
 export function isSummaryLang(value: string): value is SummaryLang {
   return (SUMMARY_LANGS as readonly string[]).includes(value);
@@ -65,7 +65,7 @@ function systemPrompt(lang: SummaryLang, mode: 'part' | 'final'): string {
 }
 
 export function buildMessages(text: string, lang: SummaryLang, mode: 'part' | 'final'): AiMessage[] {
-  const data = text.replace(DELIMITER_TAG, '');
+  const data = text.replace(ANGLE_BRACKETS, ' ');
   return [
     { role: 'system', content: systemPrompt(lang, mode) },
     { role: 'user', content: `<transcript>\n${data}\n</transcript>` },
