@@ -87,10 +87,12 @@ export async function handleTranscript(
   if (cached) return { status: 200, body: cached };
 
   if (keys.length === 0) return { status: 503, body: { error: 'Transcript unavailable' } };
-  if (!(await admit())) return RATE_LIMITED_REPLY;
 
   const jobId = await store.get(jobCacheKey(videoId));
-  if (!jobId) return persist(videoId, await fetchTranscript(videoId, keys, apiFetch), store);
+  if (!jobId) {
+    if (!(await admit())) return RATE_LIMITED_REPLY;
+    return persist(videoId, await fetchTranscript(videoId, keys, apiFetch), store);
+  }
 
   const outcome = await fetchJob(jobId, keys, apiFetch);
   if (outcome.kind === 'error') {

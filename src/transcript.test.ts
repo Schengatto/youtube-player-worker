@@ -114,6 +114,21 @@ describe('handleTranscript', () => {
     expect(admit).toHaveBeenCalledTimes(1);
   });
 
+  it('never spends quota on polls of an existing job, while a fresh fetch still hits the limit', async () => {
+    let remaining = 5;
+    const admit = async () => remaining-- > 0;
+    const { fetch } = stub(jsonResponse({ status: 'queued' }));
+    const { store } = memoryStore({ 'job:abc': 'j-1' });
+
+    for (let poll = 0; poll < 12; poll++) {
+      expect((await handleTranscript('abc', ['k1'], store, fetch, admit)).status).toBe(202);
+    }
+
+    remaining = 0;
+    const fresh = memoryStore().store;
+    expect((await handleTranscript('def', ['k1'], fresh, fetch, admit)).status).toBe(429);
+  });
+
   it('shortens the job key when the job failed, so the next open starts a fresh request', async () => {
     const { fetch } = stub(jsonResponse({ status: 'failed' }));
     const { store, writes } = memoryStore({ 'job:abc': 'j-1' });
