@@ -38,7 +38,9 @@ export function mapSegments(content: unknown): TranscriptSegment[] {
 async function callWithFailover(url: string, keys: string[], apiFetch: ApiFetch): Promise<Response | null> {
   let last: Response | null = null;
   for (const key of keys) {
-    last = await apiFetch(url, key);
+    const response = await apiFetch(url, key).catch(() => null);
+    if (!response) continue;
+    last = response;
     if (!EXHAUSTED.has(last.status)) return last;
   }
   return last;
@@ -53,6 +55,7 @@ async function readBody(response: Response): Promise<Record<string, unknown>> {
 }
 
 function toOk(body: Record<string, unknown>): TranscriptOutcome {
+  if (!Array.isArray(body.content)) return { kind: 'error', status: 502 };
   const segments = mapSegments(body.content);
   if (segments.length === 0) return { kind: 'empty' };
   return { kind: 'ok', lang: typeof body.lang === 'string' ? body.lang : '', segments };

@@ -99,6 +99,34 @@ describe('fetchTranscript', () => {
     expect(await fetchTranscript('abc', ['k1'], fetch)).toEqual({ kind: 'error', status: 404 });
   });
 
+  it('refuses an unreadable payload instead of reporting the video as without subtitles', async () => {
+    const { fetch } = stub(new Response('not json', { status: 200 }));
+    expect(await fetchTranscript('abc', ['k1'], fetch)).toEqual({ kind: 'error', status: 502 });
+  });
+
+  it('refuses a payload without a content list', async () => {
+    const { fetch } = stub(jsonResponse({ lang: 'it', content: 'testo intero' }));
+    expect(await fetchTranscript('abc', ['k1'], fetch)).toEqual({ kind: 'error', status: 502 });
+  });
+
+  it('moves to the next key when the provider is unreachable', async () => {
+    const keysUsed: string[] = [];
+    const outcome = await fetchTranscript('abc', ['k1', 'k2'], async (_url, key) => {
+      keysUsed.push(key);
+      if (key === 'k1') throw new TypeError('network down');
+      return jsonResponse({ lang: 'it', content: [{ text: 'ciao', offset: 0, duration: 1000 }] });
+    });
+    expect(keysUsed).toEqual(['k1', 'k2']);
+    expect(outcome).toMatchObject({ kind: 'ok', lang: 'it' });
+  });
+
+  it('answers 503 when every key fails to reach the provider', async () => {
+    const unreachable = async () => {
+      throw new TypeError('network down');
+    };
+    expect(await fetchTranscript('abc', ['k1', 'k2'], unreachable)).toEqual({ kind: 'error', status: 503 });
+  });
+
   it('answers 503 when there is no key to try', async () => {
     const { fetch } = stub(new Response(null, { status: 200 }));
     expect(await fetchTranscript('abc', [], fetch)).toEqual({ kind: 'error', status: 503 });
