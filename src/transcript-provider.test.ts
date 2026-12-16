@@ -147,4 +147,13 @@ describe('fetchJob', () => {
     const { fetch } = stub(new Response(null, { status: 404 }));
     expect(await fetchJob('j-1', ['k1'], fetch)).toEqual({ kind: 'error', status: 502 });
   });
+
+  it('polls the generic job endpoint, where the provider serves job results', async () => {
+    const urls: string[] = [];
+    await fetchJob('j-1', ['k1'], async url => {
+      urls.push(url);
+      return jsonResponse({ status: 'active' });
+    });
+    expect(urls).toEqual(['https://api.supadata.ai/v1/transcript/j-1']);
+  });
 });

@@ -1,6 +1,7 @@
 import type { TranscriptSegment } from './types';
 
 const API_BASE = 'https://api.supadata.ai/v1/youtube/transcript';
+const JOB_BASE = 'https://api.supadata.ai/v1/transcript';
 const EXHAUSTED = new Set([402, 429]);
 
 export type TranscriptOutcome =
@@ -73,7 +74,7 @@ export async function fetchTranscript(videoId: string, keys: string[], apiFetch:
 }
 
 export async function fetchJob(jobId: string, keys: string[], apiFetch: ApiFetch): Promise<TranscriptOutcome> {
-  const response = await callWithFailover(`${API_BASE}/${encodeURIComponent(jobId)}`, keys, apiFetch);
+  const response = await callWithFailover(`${JOB_BASE}/${encodeURIComponent(jobId)}`, keys, apiFetch);
   if (!response) return { kind: 'error', status: 503 };
   if (EXHAUSTED.has(response.status)) return { kind: 'quota' };
   if (response.status === 404) return { kind: 'error', status: 502 };
